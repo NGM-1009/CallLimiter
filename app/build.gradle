@@ -27,7 +27,7 @@ android {
     buildTypes {
         debug {
             applicationIdSuffix ".ngmtest"
-            versionNameSuffix "-ngm-test"
+            versionNameSuffix "-NGM-Fork"
         }
         release {
             minifyEnabled true
