@@ -13,6 +13,7 @@ import android.media.AudioManager;
 import android.media.ToneGenerator;
 import android.os.Build;
 import android.os.Handler;
+import android.os.SystemClock;
 import android.os.IBinder;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
@@ -48,7 +49,8 @@ public class CallMonitorService extends Service {
     private static final String CHANNEL_ID = "CallMonitorChannel";
     private TelephonyManager telephonyManager;
     private Handler handler = new Handler();
-    private Runnable endCallRunnable;
+    private long callStartedAt;
+    private long callDeadline;
     private int callTimeLimit = 10 * 1000; // 10 seconds
     private PhoneStateListener phoneStateListener;
     private PhoneNumberUtil phoneNumberUtil;
@@ -196,54 +198,89 @@ public class CallMonitorService extends Service {
         telephonyManager.listen(phoneStateListener, PhoneStateListener.LISTEN_CALL_STATE);
         return START_STICKY; // Ensures the service restarts if killed
     }
-
+    
     private void startCallTimer() {
-        hasTriggeredWarning = false;
         if (isTimerRunning) {
             return;
         }
+
+        hasTriggeredWarning = false;
         isTimerRunning = true;
-        endCallRunnable = () -> {
-            endCall();
-        };
-        handler.postDelayed(endCallRunnable, callTimeLimit);
+        elapsedTime = 0;
+
+        callStartedAt = SystemClock.elapsedRealtime();
+        callDeadline = callStartedAt + callTimeLimit;
+
         handler.post(updateRunnable);
     }
 
-    public void stopCallTimer() {
-        if (isTimerRunning) {
-            isTimerRunning = false;
-        }
-        hasTriggeredWarning = false;
-        if (endCallRunnable != null) {
-            handler.removeCallbacks(endCallRunnable);
-            handler.removeCallbacks(updateRunnable); // Stop updating notification
+    private void refreshElapsedTime() {
+        long elapsedMillis =
+                SystemClock.elapsedRealtime() - callStartedAt;
 
-            NotificationManager manager = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
-            if (manager != null) {
-                manager.notify(1, getNotification()); // Revert to "Limiting Call Duration" notification
-            }
+        elapsedTime = (int) (Math.max(0L,
+                Math.min(elapsedMillis, callTimeLimit)) / 1000L);
+    }
+
+    public void stopCallTimer() {
+        if (!isTimerRunning) {
+            return;
+        }
+
+        refreshElapsedTime();
+
+        isTimerRunning = false;
+        hasTriggeredWarning = false;
+
+        handler.removeCallbacks(updateRunnable);
+
+        NotificationManager manager =
+                (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+
+        if (manager != null) {
+            manager.notify(1, getNotification());
         }
     }
 
     private Runnable updateRunnable = new Runnable() {
         @Override
         public void run() {
-            if (isTimerRunning) {
-                elapsedTime++;
-
-                int remainingSeconds = (callTimeLimit / 1000) - elapsedTime;
-                boolean isWarningReminderEnabled = PreferenceHelper.getWarningReminderEnabled();
-                int warningReminderTime = PreferenceHelper.getWarningReminderTime();
-
-                if (isWarningReminderEnabled && remainingSeconds <= warningReminderTime && !hasTriggeredWarning) {
-                    hasTriggeredWarning = true;
-                    triggerWarningAlert();
-                }
-
-                updateTimerNotification();
-                handler.postDelayed(this, 1000); // Repeat every second
+            if (!isTimerRunning) {
+                return;
             }
+
+            long remainingMillis =
+                    callDeadline - SystemClock.elapsedRealtime();
+
+            refreshElapsedTime();
+
+            if (remainingMillis <= 0) {
+                stopCallTimer();
+                endCall();
+                return;
+            }
+
+            int remainingSeconds =
+                    (int) ((remainingMillis + 999L) / 1000L);
+
+            boolean isWarningReminderEnabled =
+                    PreferenceHelper.getWarningReminderEnabled();
+
+            int warningReminderTime =
+                    PreferenceHelper.getWarningReminderTime();
+
+            if (isWarningReminderEnabled
+                    && remainingSeconds <= warningReminderTime
+                    && !hasTriggeredWarning) {
+
+                hasTriggeredWarning = true;
+                triggerWarningAlert();
+            }
+
+            updateTimerNotification();
+
+            handler.postDelayed(this,
+                    Math.min(1000L, remainingMillis));
         }
     };
 
