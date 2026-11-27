@@ -25,6 +25,10 @@ android {
 
 
     buildTypes {
+        debug {
+            applicationIdSuffix ".ngmtest"
+            versionNameSuffix "-ngm-test"
+        }
         release {
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
@@ -51,6 +55,5 @@ dependencies {
     testImplementation libs.junit
     androidTestImplementation libs.ext.junit
     androidTestImplementation libs.espresso.core
-    implementation 'com.google.android.material:material:<version>'
     implementation 'com.googlecode.libphonenumber:libphonenumber:8.13.5'
 }
